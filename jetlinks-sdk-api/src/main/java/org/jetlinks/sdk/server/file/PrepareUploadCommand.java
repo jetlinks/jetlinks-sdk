@@ -15,6 +15,21 @@ import reactor.core.publisher.Mono;
 @Schema(title = "预存储文件")
 public class PrepareUploadCommand extends AbstractCommand<Mono<FileInfo>, PrepareUploadCommand> {
 
+    @Schema(description = "文件业务类型")
+    public String getBizType() {
+        return getOrNull("bizType", String.class);
+    }
+
+    @Schema(description = "文件业务归属ID")
+    public String getBizId() {
+        return getOrNull("bizId", String.class);
+    }
+
+    @Schema(description = "文件保存选项名称")
+    public String[] getFileOptions() {
+        return getOrNull("fileOptions", String[].class);
+    }
+
     @Schema(title = "文件名称")
     public String getName() {
         return (String) readable().get("name");

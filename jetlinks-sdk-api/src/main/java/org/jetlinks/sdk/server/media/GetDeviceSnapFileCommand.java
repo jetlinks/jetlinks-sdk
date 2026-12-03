@@ -9,6 +9,11 @@ import org.jetlinks.sdk.server.file.FileInfo;
 import org.springframework.core.ResolvableType;
 import reactor.core.publisher.Mono;
 
+/**
+ * 获取设备视频截图并保存为文件。
+ * 本地执行时，文件业务归属和保存选项可通过 Reactor Context 传递，
+ * 例如 {@code contextWrite(FileSaveContext.withOptions(...))}。
+ */
 @Schema(title = "获取设备视频截图文件",description = "进行截图并存储,返回已经被存储的截图文件信息")
 public class GetDeviceSnapFileCommand extends AbstractCommand<Mono<FileInfo>, GetDeviceSnapFileCommand> {
 
