@@ -48,6 +48,15 @@ public class SendNotifyCommand extends AbstractCommand<Flux<NotifyResult>, SendN
         return with("bizId",bizId);
     }
 
+    @Schema(title = "业务回执命令地址", description = "可选，command://service/module/command；目标需支持持久幂等")
+    public String getReceiptCallback() {
+        return getOrNull("receiptCallback", String.class);
+    }
+
+    public SendNotifyCommand withReceiptCallback(String receiptCallback) {
+        return with("receiptCallback", receiptCallback);
+    }
+
     @Schema(title = "描述")
     public String getDescription() {
         return getOrNull("description", String.class);
