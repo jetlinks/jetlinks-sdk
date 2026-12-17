@@ -44,6 +44,32 @@ import java.util.function.Consumer;
  */
 public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, FileInfo, StreamUploadFileCommand> {
 
+    /** 新文件的业务类型；指定 fileId 续传时沿用预存归属。 */
+    public String getBizType() {
+        return getOrNull("bizType", String.class);
+    }
+
+    public StreamUploadFileCommand withBizType(String bizType) {
+        return with("bizType", bizType);
+    }
+
+    public String getBizId() {
+        return getOrNull("bizId", String.class);
+    }
+
+    public StreamUploadFileCommand withBizId(String bizId) {
+        return with("bizId", bizId);
+    }
+
+    /** 新文件的选项名称；指定 fileId 续传时沿用预存选项。 */
+    public String[] getFileOptions() {
+        return getOrNull("fileOptions", String[].class);
+    }
+
+    public StreamUploadFileCommand withFileOptions(String... options) {
+        return with("fileOptions", options);
+    }
+
     /**
      * 获取文件名
      *
