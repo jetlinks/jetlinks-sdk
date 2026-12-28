@@ -93,7 +93,11 @@ public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, File
     }
 
     public boolean isFileManagedRead() {
-        return (boolean) readable().getOrDefault("fileManagedRead", false);
+        Object value = readable().getOrDefault("fileManagedRead", false);
+        if (!(value instanceof Boolean managed)) {
+            throw new IllegalArgumentException("Invalid fileManagedRead");
+        }
+        return managed;
     }
 
     /** 受管文件的到期时间，单位为 Unix 毫秒。 */

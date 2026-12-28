@@ -23,11 +23,19 @@ public final class ReadManagedFileRangeCommand extends AbstractCommand<Flux<Byte
     }
 
     public long getPosition() {
-        return getOrNull("position", Long.class);
+        return requiredLong("position");
     }
 
     public long getLength() {
-        return getOrNull("length", Long.class);
+        return requiredLong("length");
+    }
+
+    private long requiredLong(String key) {
+        Long value = getOrNull(key, Long.class);
+        if (value == null) {
+            throw new IllegalArgumentException("Missing file range " + key);
+        }
+        return value;
     }
 
     private ManagedFileClaimCommand readScope() {
