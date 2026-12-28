@@ -9,7 +9,10 @@ import java.io.Serial;
 import java.util.Collection;
 import java.util.List;
 
-/** 按授权组织批量查询岗位，默认只查询指定组织。 */
+/**
+ * 批量读取岗位目录，包含尚未分配人员的岗位。每个起点和每条结果均须具有组织读取权限。
+ * 默认只查指定组织，空集合返回空。核验人员任职使用 {@link CheckOrganizationPositionEligibilityCommand}。
+ */
 public class QueryOrganizationPositionsCommand
     extends AbstractCommand<Flux<OrganizationPositionInfo>, QueryOrganizationPositionsCommand> {
 
@@ -24,7 +27,7 @@ public class QueryOrganizationPositionsCommand
         return CastUtils.castCollection(readable().get("organizationIds"));
     }
 
-    /** 请求包含起点的上下级岗位，范围由服务端重新校验。 */
+    /** 仅请求向上、向下展开，不授予读取关联组织岗位的权限。 */
     public QueryOrganizationPositionsCommand withIncludeRelated(boolean includeRelated) {
         return with("includeRelated", includeRelated);
     }

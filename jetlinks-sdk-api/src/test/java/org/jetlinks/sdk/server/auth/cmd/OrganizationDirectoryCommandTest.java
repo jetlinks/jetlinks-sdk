@@ -44,4 +44,23 @@ class OrganizationDirectoryCommandTest {
         copy.with("includeRelated", "true");
         assertFalse(copy.isIncludeRelated());
     }
+
+    @Test
+    void eligibilitySnapshotsCandidatesAndDoesNotReturnDirectoryObjects() {
+        var command = new CheckOrganizationPositionEligibilityCommand();
+        assertTrue(command.getOrganizationIds().isEmpty());
+        assertTrue(command.getCandidates().isEmpty());
+        var candidate = new CheckOrganizationPositionEligibilityCommand.Candidate("employee", "p");
+        command.withOrganizationIds(List.of("org")).withCandidates(List.of(candidate));
+        candidate.setPositionId("other");
+        var copy = new CheckOrganizationPositionEligibilityCommand();
+        copy.with(command.readable());
+        assertEquals(List.of("org"), copy.getOrganizationIds());
+        var expected = new CheckOrganizationPositionEligibilityCommand.Candidate("employee", "p");
+        assertEquals(List.of(expected), copy.getCandidates());
+        var row = Map.of("personId", "employee", "positionId", "p");
+        copy.with("candidates", List.of(row));
+        assertEquals(List.of(expected), copy.getCandidates());
+        assertEquals(expected, copy.createResponseData(row));
+    }
 }
