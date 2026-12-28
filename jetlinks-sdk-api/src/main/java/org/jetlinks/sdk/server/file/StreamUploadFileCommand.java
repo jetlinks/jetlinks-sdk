@@ -87,7 +87,7 @@ public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, File
         return with("id", id);
     }
 
-    /** 受管文件仅由业务服务授权读取。启用时须同时指定文件名和到期时间。 */
+    /** 受管文件仅由业务服务授权读取，不返回访问直链。 */
     public StreamUploadFileCommand withFileManagedRead(boolean managed) {
         return with("fileManagedRead", managed);
     }
@@ -100,7 +100,7 @@ public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, File
         return managed;
     }
 
-    /** 受管文件的到期时间，单位为 Unix 毫秒。 */
+    /** 文件到期时间，单位为 Unix 毫秒。普通和受管文件均可设置。 */
     public StreamUploadFileCommand withFileExpirationTime(long expirationTime) {
         return with("fileExpirationTime", expirationTime);
     }
@@ -110,10 +110,11 @@ public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, File
     }
 
     private ManagedFileClaimCommand uploadScope() {
-        return new ManagedFileClaimCommand()
+        var scope = new ManagedFileClaimCommand()
             .with("fileName", getFileName())
-            .with("fileManagedRead", isFileManagedRead())
-            .with("fileExpirationTime", getFileExpirationTime());
+            .with("fileManagedRead", isFileManagedRead());
+        Long expiration = getFileExpirationTime();
+        return expiration == null ? scope : scope.with("fileExpirationTime", expiration);
     }
 
     /** 仅由文件服务在核对策略后调用。未绑定到当前上传的命令上下文拒绝授权。 */
@@ -152,22 +153,23 @@ public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, File
                                          Consumer<StreamUploadFileCommand> consumer) {
         StreamUploadFileCommand command = new StreamUploadFileCommand();
         consumer.accept(command);
-        if (command.isFileManagedRead()) {
+        boolean managed = command.isFileManagedRead();
+        if (managed || command.getFileExpirationTime() != null) {
             return Mono.defer(() -> {
                 var upload = new StreamUploadFileCommand().with(command.asMap());
                 Sinks.One<Boolean> claimed = Sinks.one();
                 var context = upload.uploadScope().bind(upload, claimed);
-                // 远端可能提前订阅流。提供方确认受管策略前不发送正文，旧节点不能降级为普通上传。
+                // 远端可能提前订阅流。提供方确认文件策略前不发送正文，旧节点不能降级为普通上传。
                 upload.withStream(claimed.asMono()
                     .timeout(Duration.ofSeconds(10))
                     .filter(Boolean::booleanValue)
-                    .switchIfEmpty(Mono.error(() -> new IllegalStateException("Managed upload was not accepted")))
+                    .switchIfEmpty(Mono.error(() -> new IllegalStateException("File upload policy was not accepted")))
                     .thenMany(body));
                 return cmd.execute(upload)
                     .single()
                     .map(file -> {
-                        if (claimed.tryEmitValue(false).isSuccess() || file.getAccessUrl() != null) {
-                            throw new IllegalStateException("Invalid managed upload receipt");
+                        if (claimed.tryEmitValue(false).isSuccess() || (managed && file.getAccessUrl() != null)) {
+                            throw new IllegalStateException("Invalid file upload receipt");
                         }
                         return file;
                     })
