@@ -10,9 +10,12 @@ import org.springframework.core.io.buffer.NettyDataBuffer;
 import org.springframework.core.io.buffer.NettyDataBufferFactory;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
+import javax.annotation.Nonnull;
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.function.Consumer;
 
 /**
@@ -43,6 +46,27 @@ import java.util.function.Consumer;
  * @since 1.0
  */
 public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, FileInfo, StreamUploadFileCommand> {
+
+    // 保持引入上传策略前的 JDK 对象流兼容。
+    private static final long serialVersionUID = 8879739080613976580L;
+
+    // 发送端绑定等待确认的流，接收端只放行确认时的流。复制参数或替换正文不继承授权。
+    private transient Flux<ByteBuf> policyStream;
+
+    public boolean hasUploadPolicy() {
+        return isFileManagedRead() || getFileExpirationTime() != null;
+    }
+
+    /** 带策略的上传须通过 execute 绑定确认流程，避免旧文件服务按普通文件读取正文。 */
+    @Override
+    @Nonnull
+    public Flux<ByteBuf> stream() {
+        Flux<ByteBuf> body = super.stream();
+        if (body != policyStream && hasUploadPolicy()) {
+            return Flux.error(new IllegalStateException("Use StreamUploadFileCommand.execute for uploads with a policy"));
+        }
+        return body;
+    }
 
     /**
      * 获取文件名
@@ -85,6 +109,46 @@ public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, File
         return with("id", id);
     }
 
+    /** 受管文件仅由业务服务授权读取，不返回访问直链。 */
+    public StreamUploadFileCommand withFileManagedRead(boolean managed) {
+        return with("fileManagedRead", managed);
+    }
+
+    public boolean isFileManagedRead() {
+        Object value = readable().getOrDefault("fileManagedRead", false);
+        if (!(value instanceof Boolean managed)) {
+            throw new IllegalArgumentException("Invalid fileManagedRead");
+        }
+        return managed;
+    }
+
+    /** 文件到期时间，单位为 Unix 毫秒。普通和受管文件均可设置。 */
+    public StreamUploadFileCommand withFileExpirationTime(long expirationTime) {
+        return with("fileExpirationTime", expirationTime);
+    }
+
+    public Long getFileExpirationTime() {
+        return getOrNull("fileExpirationTime", Long.class);
+    }
+
+    private ManagedFileClaimCommand uploadScope() {
+        var scope = new ManagedFileClaimCommand()
+            .with("fileName", getFileName())
+            .with("fileManagedRead", isFileManagedRead());
+        Long expiration = getFileExpirationTime();
+        return expiration == null ? scope : scope.with("fileExpirationTime", expiration);
+    }
+
+    /** 仅由文件服务在核对策略后调用。未绑定到当前上传的命令上下文拒绝授权。 */
+    public Mono<Boolean> claimManagedUpload() {
+        Flux<ByteBuf> body = super.stream();
+        return uploadScope().request(this).doOnNext(accepted -> {
+            if (accepted) {
+                policyStream = body;
+            }
+        });
+    }
+
     /**
      * 执行文件上传
      *
@@ -116,6 +180,31 @@ public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, File
                                          Consumer<StreamUploadFileCommand> consumer) {
         StreamUploadFileCommand command = new StreamUploadFileCommand();
         consumer.accept(command);
+        if (command.hasUploadPolicy()) {
+            boolean managed = command.isFileManagedRead();
+            return Mono.defer(() -> {
+                var upload = new StreamUploadFileCommand().with(command.asMap());
+                Sinks.One<Boolean> claimed = Sinks.one();
+                var context = upload.uploadScope().bind(upload, claimed);
+                // 远端可能提前订阅流。提供方确认文件策略前不发送正文，旧节点不能降级为普通上传。
+                upload.policyStream = claimed.asMono()
+                    .timeout(Duration.ofSeconds(10))
+                    .filter(Boolean::booleanValue)
+                    .switchIfEmpty(Mono.error(() -> new IllegalStateException("File upload policy was not accepted")))
+                    .thenMany(body);
+                upload.withStream(upload.policyStream);
+                return cmd.execute(upload)
+                    .single()
+                    .map(file -> {
+                        if (claimed.tryEmitValue(false).isSuccess() || (managed && file.getAccessUrl() != null)) {
+                            throw new IllegalStateException("Invalid file upload receipt");
+                        }
+                        return file;
+                    })
+                    .contextWrite(context)
+                    .doFinally(ignored -> claimed.tryEmitValue(false));
+            });
+        }
         command.withStream(body);
         return cmd
             .execute(command)
