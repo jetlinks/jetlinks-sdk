@@ -7,9 +7,16 @@ import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 import reactor.test.publisher.PublisherProbe;
 
+import java.io.ObjectStreamClass;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class UploadFileCommandTest {
+
+    @Test
+    void preservesLegacyStreamUploadSerialVersion() {
+        assertEquals(8879739080613976580L, ObjectStreamClass.lookup(StreamUploadFileCommand.class).getSerialVersionUID());
+    }
 
     @Test
     void requiresBothFileRangeParameters() {

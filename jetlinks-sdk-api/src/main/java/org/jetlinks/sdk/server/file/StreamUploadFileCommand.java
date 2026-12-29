@@ -47,6 +47,9 @@ import java.util.function.Consumer;
  */
 public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, FileInfo, StreamUploadFileCommand> {
 
+    // 保持引入上传策略前的 JDK 对象流兼容。
+    private static final long serialVersionUID = 8879739080613976580L;
+
     // 发送端绑定等待确认的流，接收端只放行确认时的流。复制参数或替换正文不继承授权。
     private transient Flux<ByteBuf> policyStream;
 
