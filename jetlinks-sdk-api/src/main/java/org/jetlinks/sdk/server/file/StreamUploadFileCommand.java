@@ -13,6 +13,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
+import javax.annotation.Nonnull;
 import java.io.InputStream;
 import java.time.Duration;
 import java.util.function.Consumer;
@@ -45,6 +46,24 @@ import java.util.function.Consumer;
  * @since 1.0
  */
 public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, FileInfo, StreamUploadFileCommand> {
+
+    // 发送端绑定等待确认的流，接收端只放行确认时的流。复制参数或替换正文不继承授权。
+    private transient Flux<ByteBuf> policyStream;
+
+    public boolean hasUploadPolicy() {
+        return isFileManagedRead() || getFileExpirationTime() != null;
+    }
+
+    /** 带策略的上传须通过 execute 绑定确认流程，避免旧文件服务按普通文件读取正文。 */
+    @Override
+    @Nonnull
+    public Flux<ByteBuf> stream() {
+        Flux<ByteBuf> body = super.stream();
+        if (body != policyStream && hasUploadPolicy()) {
+            return Flux.error(new IllegalStateException("Use StreamUploadFileCommand.execute for uploads with a policy"));
+        }
+        return body;
+    }
 
     /**
      * 获取文件名
@@ -119,7 +138,12 @@ public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, File
 
     /** 仅由文件服务在核对策略后调用。未绑定到当前上传的命令上下文拒绝授权。 */
     public Mono<Boolean> claimManagedUpload() {
-        return uploadScope().request(this);
+        Flux<ByteBuf> body = super.stream();
+        return uploadScope().request(this).doOnNext(accepted -> {
+            if (accepted) {
+                policyStream = body;
+            }
+        });
     }
 
     /**
@@ -153,18 +177,19 @@ public class StreamUploadFileCommand extends AbstractStreamCommand<ByteBuf, File
                                          Consumer<StreamUploadFileCommand> consumer) {
         StreamUploadFileCommand command = new StreamUploadFileCommand();
         consumer.accept(command);
-        boolean managed = command.isFileManagedRead();
-        if (managed || command.getFileExpirationTime() != null) {
+        if (command.hasUploadPolicy()) {
+            boolean managed = command.isFileManagedRead();
             return Mono.defer(() -> {
                 var upload = new StreamUploadFileCommand().with(command.asMap());
                 Sinks.One<Boolean> claimed = Sinks.one();
                 var context = upload.uploadScope().bind(upload, claimed);
                 // 远端可能提前订阅流。提供方确认文件策略前不发送正文，旧节点不能降级为普通上传。
-                upload.withStream(claimed.asMono()
+                upload.policyStream = claimed.asMono()
                     .timeout(Duration.ofSeconds(10))
                     .filter(Boolean::booleanValue)
                     .switchIfEmpty(Mono.error(() -> new IllegalStateException("File upload policy was not accepted")))
-                    .thenMany(body));
+                    .thenMany(body);
+                upload.withStream(upload.policyStream);
                 return cmd.execute(upload)
                     .single()
                     .map(file -> {

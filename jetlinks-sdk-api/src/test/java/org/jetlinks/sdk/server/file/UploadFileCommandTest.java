@@ -1,6 +1,11 @@
 package org.jetlinks.sdk.server.file;
 
+import io.netty.buffer.ByteBuf;
+import org.jetlinks.core.command.CommandSupport;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
+import reactor.test.publisher.PublisherProbe;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -14,6 +19,22 @@ class UploadFileCommandTest {
         command.with("position", 0L).with("length", 1L);
         assertEquals(0L, command.getPosition());
         assertEquals(1L, command.getLength());
+    }
+
+    @Test
+    void uploadPolicyDoesNotAuthorizeAReplacementStream() {
+        var replacement = PublisherProbe.<ByteBuf>empty();
+        var service = CommandSupport.create(StreamUploadFileCommand::new, command ->
+            command.claimManagedUpload().flatMapMany(accepted -> {
+                assertTrue(accepted);
+                command.withStream(replacement.flux());
+                return command.stream().thenMany(Flux.just(new FileInfo()));
+            }));
+
+        StepVerifier.create(StreamUploadFileCommand.execute(service, Flux.empty(),
+            command -> command.withFileName("wave.bin").withFileManagedRead(true)))
+            .verifyError(IllegalStateException.class);
+        replacement.assertWasNotSubscribed();
     }
 
     @Test
